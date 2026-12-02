@@ -125,6 +125,14 @@ namespace RooftopContract
 
             if (director == null) return;
 
+            var cinematic = BreachCinematic.Instance;
+            if (cinematic != null && cinematic.Playing)
+            {
+                DrawCinematic(cinematic, w, h);
+                if (pauseMenuOpen) DrawPauseMenu(w, h);
+                return;
+            }
+
             switch (director.Phase)
             {
                 case MissionPhase.Prep:
@@ -179,6 +187,51 @@ namespace RooftopContract
                 // debrief, or target-eliminated campaign flag.
                 SetPauseMenu(false);
                 SceneManager.LoadScene(MissionSet.OfficeSceneName);
+            }
+            GUI.color = Color.white;
+        }
+
+        /// <summary>
+        /// The breach cutscene owns the screen: no gameplay HUD, letterbox bars, the fade, and a
+        /// hold-to-skip prompt with its progress.
+        /// </summary>
+        void DrawCinematic(BreachCinematic c, float w, float h)
+        {
+            // The scope picture stays up while it fades, so the cut does not flash an
+            // unmasked zoomed frame.
+            if (c.ShowScope && sniper != null && sniper.IsScoped)
+                ScopeOverlay.Draw(px, w, h, sniper.Magnification);
+
+            float bar = h * 0.11f * c.Letterbox;
+            GUI.color = Color.black;
+            if (bar > 0.5f)
+            {
+                GUI.DrawTexture(new Rect(0f, 0f, w, bar), px);
+                GUI.DrawTexture(new Rect(0f, h - bar, w, bar), px);
+            }
+            if (c.Blackout > 0.001f)
+            {
+                GUI.color = new Color(0f, 0f, 0f, c.Blackout);
+                GUI.DrawTexture(new Rect(0f, 0f, w, h), px);
+            }
+
+            if (c.ShowSkipHint)
+            {
+                const float hintW = 260f, hintH = 30f;
+                float x = w - hintW - 28f;
+                float y = h - Mathf.Max(bar, 40f) * 0.5f - hintH * 0.5f;
+                GUI.color = new Color(1f, 1f, 1f, 0.55f);
+                var hint = new GUIStyle(label) { alignment = TextAnchor.MiddleRight, fontSize = 15 };
+                GUI.Label(new Rect(x, y, hintW, hintH), "HOLD LMB TO SKIP", hint);
+
+                // Progress underline, filling while the button is held.
+                GUI.color = new Color(1f, 1f, 1f, 0.18f);
+                GUI.DrawTexture(new Rect(x + hintW - 150f, y + hintH, 150f, 3f), px);
+                if (c.SkipProgress > 0f)
+                {
+                    GUI.color = accent;
+                    GUI.DrawTexture(new Rect(x + hintW - 150f, y + hintH, 150f * c.SkipProgress, 3f), px);
+                }
             }
             GUI.color = Color.white;
         }

@@ -113,6 +113,9 @@ namespace RooftopContract
         bool hasRifleFireParameter;
         Vector3 destination;
         bool hasDestination;
+        int aimLayer = -1;
+        float aimWeight;
+        const float aimBlendTime = 0.25f;
 
         // Fallback path only.
         float repositionTimer;
@@ -129,6 +132,7 @@ namespace RooftopContract
             Weapon = Random.value < smgChance ? GuardWeapon.Smg : GuardWeapon.Pistol;
             CachePistolAnimatorParameters();
             SetPistolAnimationState(false);
+            aimLayer = animator != null ? animator.GetLayerIndex("UpperAim") : -1;
             skill = Random.value;
             restTimer = Random.Range(0.4f, 1.6f);   // stagger the opening volley
         }
@@ -169,6 +173,9 @@ namespace RooftopContract
         {
             if (health.IsDead || player == null)
             {
+                // The death clip plays on the base layer; a held aim over it would keep the arms up.
+                if (aimLayer >= 0 && aimWeight > 0f) { aimWeight = 0f; animator.SetLayerWeight(aimLayer, 0f); }
+
                 // Dying holds a slot until OnDestroy, which may be a while — hand it back now so
                 // the queue behind keeps moving.
                 if (health != null && health.IsDead && director != null && cover != null)
@@ -190,6 +197,20 @@ namespace RooftopContract
 
             FaceTarget(aimPoint);
             if (animator != null && agent != null) animator.SetFloat("Speed", agent.velocity.magnitude);
+            TickAimLayer();
+        }
+
+        /// <summary>
+        /// Coming out of the door, a rifleman moves with the weapon shouldered rather than
+        /// swinging it in a run: the upper-body aim layer goes up for the Deploy dash and eases
+        /// back down once he is behind his first cover.
+        /// </summary>
+        void TickAimLayer()
+        {
+            if (aimLayer < 0) return;
+            float want = Weapon == GuardWeapon.Smg && State == Stance.Deploy ? 1f : 0f;
+            aimWeight = Mathf.MoveTowards(aimWeight, want, Time.deltaTime / aimBlendTime);
+            animator.SetLayerWeight(aimLayer, aimWeight);
         }
 
         // ------------------------------------------------------------------ staged approach
@@ -481,6 +502,12 @@ namespace RooftopContract
 
         void TickFiring(Vector3 aimPoint, float dist)
         {
+            if (director != null && director.HoldFire)
+            {
+                roundsLeftInBurst = 0;
+                return;
+            }
+
             if (roundsLeftInBurst <= 0)
             {
                 restTimer -= Time.deltaTime;

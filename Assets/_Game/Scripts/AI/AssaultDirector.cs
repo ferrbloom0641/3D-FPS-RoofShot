@@ -32,7 +32,10 @@ namespace RooftopContract
         public GameObject[] guardPrefabs;
         public Vector2 spawnInterval = new Vector2(4f, 8f);
         public int maxAlive = 6;
-        public int firstWaveCount = 3;
+        [Tooltip("문을 박차고 처음 쏟아져 나오는 인원.")]
+        public int firstWaveCount = 5;
+        [Tooltip("첫 진입 인원이 문에서 나오는 간격 (초). 짧을수록 우르르 나온다.")]
+        public float breachInterval = 0.28f;
         [Tooltip("문 앞이 비어야 다음 인원이 나온다. 겹쳐서 튀어나오는 걸 막는 반경 (m).")]
         public float doorClearance = 1.3f;
 
@@ -41,6 +44,8 @@ namespace RooftopContract
         public Light doorLight;
         public float doorLightIdle = 1.2f;
         public float doorLightFlash = 7f;
+        [Tooltip("계단실 안쪽 조명. 문이 닫혀 있는 동안은 꺼 두고, 돌입하는 순간 켠다.")]
+        public Light interiorLight;
 
         [Header("Staged approach")]
         [Tooltip("엄폐 지점들. 맵 생성기가 채운다. stage 1 = 문 쪽, 3 = 플레이어 코앞.")]
@@ -146,8 +151,45 @@ namespace RooftopContract
         void OnPhaseChanged(MissionPhase phase)
         {
             if (phase != MissionPhase.Defense) return;
+            // With a breach cutscene in the scene, the cutscene kicks the door and lets the
+            // assault loose itself (BeginBreach / ReleaseAssault).
+            if (BreachCinematic.Instance != null) return;
+            BeginBreach();
+            ReleaseAssault();
+        }
+
+        /// <summary>
+        /// While set, nobody on the roof pulls a trigger. The breach cutscene holds it so the
+        /// first wave can take the roof without shooting at a camera that is not the player.
+        /// </summary>
+        public bool HoldFire { get; set; }
+
+        bool breachStarted;
+
+        /// <summary>The door goes in: the first wave pours out, one on the heels of the next.</summary>
+        public void BeginBreach()
+        {
+            if (breachStarted) return;
+            breachStarted = true;
+            if (interiorLight != null) interiorLight.enabled = true;
+            StartCoroutine(SpawnBreach());
+        }
+
+        System.Collections.IEnumerator SpawnBreach()
+        {
+            for (int i = 0; i < firstWaveCount; i++)
+            {
+                SpawnOne();
+                if (i < firstWaveCount - 1) yield return new WaitForSeconds(breachInterval);
+            }
+        }
+
+        /// <summary>Hands the roof to the staged assault: fire is free and reinforcements start.</summary>
+        public void ReleaseAssault()
+        {
+            HoldFire = false;
+            if (running) return;
             running = true;
-            for (int i = 0; i < firstWaveCount; i++) SpawnOne();
             timer = Random.Range(spawnInterval.x, spawnInterval.y);
         }
 
@@ -369,14 +411,17 @@ namespace RooftopContract
 
             doorFlash = 1f;
 
-            AttachWeaponModel(go, guard);
+            guard.muzzleOverride = ArmActor(go, guard.Weapon == GuardWeapon.Smg);
         }
 
-        void AttachWeaponModel(GameObject actor, AssaultGuard guard)
+        /// <summary>
+        /// Puts an assault weapon in an actor's hand and returns its muzzle. Shared with the
+        /// breach cutscene, whose stairwell column carries the same guns as the real assault.
+        /// </summary>
+        public Transform ArmActor(GameObject actor, bool isSmg)
         {
-            bool isSmg = guard.Weapon == GuardWeapon.Smg;
             GameObject source = isSmg ? smgModel : pistolModel;
-            if (source == null) return;
+            if (source == null) return null;
 
             var setup = actor.GetComponent<ActorSetup>();
             bool hasAnchor = setup != null && setup.RightHand != null;
@@ -392,7 +437,6 @@ namespace RooftopContract
             var muzzle = new GameObject("Muzzle").transform;
             muzzle.SetParent(model.transform, false);
             muzzle.localPosition = new Vector3(0f, 0f, 0.5f);
-            guard.muzzleOverride = muzzle;
 
             if (hasAnchor)
             {
@@ -427,6 +471,7 @@ namespace RooftopContract
             }
 
             model.SetActive(true);
+            return muzzle;
         }
 
         /// <summary>

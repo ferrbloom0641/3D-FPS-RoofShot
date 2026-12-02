@@ -280,6 +280,7 @@ namespace RooftopContract.EditorTools
             audio.cityAmbience = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Sound/city-ambience-distant-stereo.wav");
             audio.helicopterAmbience = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Sound/helicopter-ambience.wav");
             audio.tenseBackground = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Sound/tensebackgroundsound.wav");
+            audio.doorSlam = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Sound/door-slam.wav");
             audio.metalImpacts = new[]
             {
                 AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Sound/bullet_hits_Metal_1.wav"),
@@ -904,6 +905,7 @@ namespace RooftopContract.EditorTools
             // map laid out, and the lamp over the door that flashes when it opens.
             dir.coverPoints = map.assaultCover.ToArray();
             dir.doorLight = map.assaultDoorLight;
+            dir.interiorLight = map.stairwellInteriorLight;
             dir.smgModel = AssetDatabase.LoadAssetAtPath<GameObject>($"{WeaponFolder}/AR_U_PreSet.prefab");
             dir.pistolModel = AssetDatabase.LoadAssetAtPath<GameObject>($"{PistolWeaponFolder}/Pistol_H.prefab");
             dir.weaponGripOffset = casting.weaponGripOffset;
@@ -938,6 +940,14 @@ namespace RooftopContract.EditorTools
             dir.maxAlive = mission.assaultMaxAlive;
             dir.lateGameMaxAlive = mission.assaultMaxAlive + 2;
             dir.spawnInterval = mission.assaultSpawnInterval;
+
+            // The breach cutscene: stairwell column, door kicked in, back to the player.
+            var cine = go.AddComponent<BreachCinematic>();
+            cine.assault = dir;
+            cine.stairCamera = map.breachStairCamera;
+            cine.stairPath = map.breachStairPath.ToArray();
+            cine.doorCamera = map.breachDoorCamera;
+            cine.doorHinge = map.assaultDoorHinge;
         }
 
         // ------------------------------------------------------------------ actors
@@ -1152,6 +1162,7 @@ namespace RooftopContract.EditorTools
             AddPistolStates(controller, sm, state, pistolIdle, pistolRun, pistolKneelIdle,
                             pistolStandToKneel, pistolKneelToStand, pistolShooting);
             AddTerrified(controller, sm, state, terrified);
+            AddUpperAimLayer(controller, rifleShooting);
 
             AssetDatabase.SaveAssets();
             controllerCache[key] = controller;
@@ -1179,6 +1190,66 @@ namespace RooftopContract.EditorTools
             recover.hasExitTime = true;
             recover.exitTime = 0.92f;
             recover.duration = 0.08f;
+        }
+
+        /// <summary>Name of the upper-body aim layer. Runtime scripts look it up by this name.</summary>
+        public const string UpperAimLayer = "UpperAim";
+        const string UpperBodyMaskPath = "Assets/_Game/Animation/RC_UpperBody.mask";
+
+        /// <summary>
+        /// Legs walk, shoulders aim. A second layer, masked to the upper body, holds one frame of
+        /// the rifle-shooting clip — the weapon shouldered and pointed — over whatever the
+        /// locomotion layer is doing with the legs. Weight 0 by default, so every actor looks
+        /// exactly as before until a script raises it (the breach column, a man coming out of
+        /// the door).
+        ///
+        /// The clip is a 7-frame one-shot, so it is not played: its normalised time is driven by
+        /// the AimPoseTime parameter, which picks the frame to hold. IK Pass is on here too —
+        /// this layer owns the arms, so the support-hand IK has to be solved on it.
+        /// </summary>
+        static void AddUpperAimLayer(AnimatorController controller, AnimationClip aimClip)
+        {
+            if (aimClip == null) return;
+
+            var mask = AssetDatabase.LoadAssetAtPath<AvatarMask>(UpperBodyMaskPath);
+            if (mask == null)
+            {
+                mask = new AvatarMask();
+                AssetDatabase.CreateAsset(mask, UpperBodyMaskPath);
+            }
+            for (int i = 0; i < (int)AvatarMaskBodyPart.LastBodyPart; i++)
+            {
+                var part = (AvatarMaskBodyPart)i;
+                bool upper = part == AvatarMaskBodyPart.Body || part == AvatarMaskBodyPart.Head ||
+                             part == AvatarMaskBodyPart.LeftArm || part == AvatarMaskBodyPart.RightArm ||
+                             part == AvatarMaskBodyPart.LeftFingers || part == AvatarMaskBodyPart.RightFingers ||
+                             part == AvatarMaskBodyPart.LeftHandIK || part == AvatarMaskBodyPart.RightHandIK;
+                mask.SetHumanoidBodyPartActive(part, upper);
+            }
+            EditorUtility.SetDirty(mask);
+
+            var timeParam = new AnimatorControllerParameter
+            {
+                name = "AimPoseTime",
+                type = AnimatorControllerParameterType.Float,
+                defaultFloat = 0f
+            };
+            controller.AddParameter(timeParam);
+
+            controller.AddLayer(UpperAimLayer);
+            var layers = controller.layers;
+            int index = layers.Length - 1;
+            layers[index].avatarMask = mask;
+            layers[index].blendingMode = AnimatorLayerBlendingMode.Override;
+            layers[index].defaultWeight = 0f;
+            layers[index].iKPass = true;
+            controller.layers = layers;
+
+            var hold = controller.layers[index].stateMachine.AddState("AimHold");
+            hold.motion = aimClip;
+            hold.timeParameterActive = true;
+            hold.timeParameter = "AimPoseTime";
+            controller.layers[index].stateMachine.defaultState = hold;
         }
 
         static void AddTerrified(AnimatorController controller, AnimatorStateMachine sm,
@@ -1423,6 +1494,13 @@ namespace RooftopContract.EditorTools
                 string normalizedFile = NormalizeClipKey(file);
                 string normalizedKeyword = NormalizeClipKey(keyword);
                 if (!normalizedFile.Contains(normalizedKeyword)) continue;
+
+                // Pistol clips answer only to pistol keywords. The pistol states ask for them by
+                // name ("pistolrun", "pistolidle"…); the rifle locomotion asks for plain "run",
+                // and once "Pistol Run" sat in the same folder as "Guard1RifleRun" it won on
+                // being the shorter name — every rifle carrier ran with a one-handed pistol arm,
+                // the rifle hanging off the wrist and the support hand chasing it.
+                if (normalizedFile.Contains("pistol") && !normalizedKeyword.Contains("pistol")) continue;
 
                 bool isVipClip = file.Contains("vip");
                 if (requireRoleTag)

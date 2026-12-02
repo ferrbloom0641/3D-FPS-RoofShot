@@ -413,12 +413,56 @@ namespace RooftopContract.EditorTools
                 return list;
             }
 
+            if (profile == GripProfile.AssaultPrimary)
+            {
+                AddControllerPoses(list, prefab);
+                if (list.Count > 0) return list;
+            }
+
             AddPoses(list, RC_SceneBuilder.GuardClipFor(prefab, "lookaround"), "경계 (기본 대기)");
             AddPoses(list, RC_SceneBuilder.GuardClipFor(prefab, "walk"), "걷기");
             AddPoses(list, RC_SceneBuilder.GuardClipFor(prefab, "run"), "달리기 — VIP 밀착");
             AddPoses(list, RC_SceneBuilder.GuardClipFor(prefab, "checkshoe"), "농땡이 (한 명만)");
             AddPoses(list, RC_SceneBuilder.GuardClipFor(prefab, "idle"), "차렷 (폴백, 지금은 미사용)");
             return list;
+        }
+
+        /// <summary>
+        /// The assault does not carry its rifle in the protectors' clips. It carries it in
+        /// whatever its generated RC_&lt;folder&gt; controller plays — every rifle state and every
+        /// clip inside the locomotion blend, which includes the run (authored as a pistol run).
+        /// Pistol-only and death states are left out: the rifle is never in hand there.
+        /// Needs the scenes to have been built once, since that is what writes the controller.
+        /// </summary>
+        static void AddControllerPoses(System.Collections.Generic.List<Pose> list, GameObject prefab)
+        {
+            string prefabPath = AssetDatabase.GetAssetPath(prefab);
+            if (string.IsNullOrEmpty(prefabPath)) return;
+            string folder = System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(prefabPath));
+            var controller = AssetDatabase.LoadAssetAtPath<UnityEditor.Animations.AnimatorController>(
+                $"Assets/_Game/Animation/RC_{folder}.controller");
+            if (controller == null || controller.layers.Length == 0) return;
+
+            foreach (var child in controller.layers[0].stateMachine.states)
+            {
+                var state = child.state;
+                if (state == null || state.name.StartsWith("Pistol") || state.name.StartsWith("Death")) continue;
+                AddMotionPoses(list, state.motion, state.name);
+            }
+        }
+
+        static void AddMotionPoses(System.Collections.Generic.List<Pose> list, Motion motion, string label)
+        {
+            if (motion is AnimationClip clip)
+            {
+                string file = System.IO.Path.GetFileNameWithoutExtension(AssetDatabase.GetAssetPath(clip));
+                AddPoses(list, clip, $"특공대 {label} — {file}");
+            }
+            else if (motion is UnityEditor.Animations.BlendTree tree)
+            {
+                foreach (var c in tree.children)
+                    AddMotionPoses(list, c.motion, $"{label} (Speed {c.threshold:0.#})");
+            }
         }
 
         static bool IsPistolWeapon(Transform weapon)

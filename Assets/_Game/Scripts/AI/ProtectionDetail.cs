@@ -55,6 +55,8 @@ namespace RooftopContract
         float alertClock;
         Transform threatProxy;
         readonly List<ProtectorGuard> alive = new();
+        // The escort's station holders: escortOrder[i] stands at station i.
+        readonly List<ProtectorGuard> escortOrder = new();
 
         void Start()
         {
@@ -158,6 +160,9 @@ namespace RooftopContract
         /// The ring is oriented to the target's heading rather than to world axes, which is what
         /// makes it look deliberate: the same guard stays on point, the same two stay on the
         /// flanks, and the whole shape swings around with him at a corner instead of scrambling.
+        ///
+        /// Who takes which station is decided by where they are standing when the escort forms
+        /// (see <see cref="AssignEscortSlots"/>), not by the order they were spawned in.
         /// </summary>
         void TickEscort()
         {
@@ -168,17 +173,19 @@ namespace RooftopContract
 
             Vector3 right = Vector3.Cross(Vector3.up, heading);
 
-            int n = alive.Count;
+            if (!SameGuards(escortOrder, alive)) AssignEscortSlots(vipPos, heading, right);
+
+            int n = escortOrder.Count;
             for (int i = 0; i < n; i++)
             {
-                // Evenly around the whole formation, with the first guard on point. A partial
-                // arc would leave a side open, and the whole reason this exists is that the
-                // target was walking around unaccompanied.
+                // Evenly around the whole formation. A partial arc would leave a side open, and
+                // the whole reason this exists is that the target was walking around
+                // unaccompanied.
                 //
                 // Squashed across the direction of travel rather than a true circle: a detail
                 // moving down a corridor strings out fore and aft, and on the street contract a
                 // circle this wide would put the flankers off the pavement entirely.
-                float a = Mathf.Deg2Rad * (360f * i / n + escortFrontBias);
+                float a = Mathf.Deg2Rad * EscortSlotAngle(i, n);
                 Vector3 offset = heading * (Mathf.Cos(a) * escortRadius)
                                + right * (Mathf.Sin(a) * escortRadius * escortLateralScale);
 
@@ -188,8 +195,61 @@ namespace RooftopContract
 
                 // Look the way they are standing relative to him: the point man watches ahead,
                 // the rear guard watches behind, the flankers watch the flanks.
-                alive[i].EscortTo(want, offset);
+                escortOrder[i].EscortTo(want, offset);
             }
+        }
+
+        /// <summary>Station i of n, in degrees from straight ahead, clockwise towards his right.</summary>
+        float EscortSlotAngle(int i, int n) => 360f * i / n + escortFrontBias;
+
+        /// <summary>
+        /// Hands out the escort stations by where each guard is standing now, so nobody has to
+        /// cross the principal to reach his.
+        ///
+        /// Stations used to go by spawn order — guard 1 on point, guard 3 at the back. On the
+        /// street contract that sent the two guards who got out of the lead car (behind him, as
+        /// he walks back the way the cars came) up past him to the front, and the two from the
+        /// rear car (ahead of him) back past him to the rear.
+        ///
+        /// The guards are taken in the order they stand around him, and that ring is turned
+        /// against the ring of stations until the total angle everyone has to walk round is
+        /// smallest. Keeping the order means two guards never swap sides on the way to their
+        /// stations. It runs when the escort forms and again whenever a guard goes down; in
+        /// between, each guard keeps his station.
+        /// </summary>
+        void AssignEscortSlots(Vector3 vipPos, Vector3 heading, Vector3 right)
+        {
+            int n = alive.Count;
+            var bearings = new List<(ProtectorGuard guard, float bearing)>(n);
+            foreach (var g in alive)
+            {
+                Vector3 d = g.transform.position - vipPos;
+                float bearing = Mathf.Atan2(Vector3.Dot(d, right), Vector3.Dot(d, heading)) * Mathf.Rad2Deg;
+                bearings.Add((g, Mathf.Repeat(bearing, 360f)));
+            }
+            bearings.Sort((x, y) => x.bearing.CompareTo(y.bearing));
+
+            int bestShift = 0;
+            float bestCost = float.PositiveInfinity;
+            for (int shift = 0; shift < n; shift++)
+            {
+                float cost = 0f;
+                for (int j = 0; j < n; j++)
+                    cost += Mathf.Abs(Mathf.DeltaAngle(bearings[j].bearing, EscortSlotAngle((j + shift) % n, n)));
+                if (cost < bestCost) { bestCost = cost; bestShift = shift; }
+            }
+
+            escortOrder.Clear();
+            for (int i = 0; i < n; i++) escortOrder.Add(null);
+            for (int j = 0; j < n; j++) escortOrder[(j + bestShift) % n] = bearings[j].guard;
+        }
+
+        static bool SameGuards(List<ProtectorGuard> a, List<ProtectorGuard> b)
+        {
+            if (a.Count != b.Count) return false;
+            foreach (var g in b)
+                if (!a.Contains(g)) return false;
+            return true;
         }
 
         /// <summary>Refills <see cref="alive"/>; false when the whole detail is down.</summary>

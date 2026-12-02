@@ -97,9 +97,17 @@ namespace RooftopContract
 
         void OnDestroy() { if (Instance == this) Instance = null; }
 
+        /// <summary>
+        /// While set, the Defense clock does not run. The breach cutscene holds it, so the
+        /// survival time starts when the player gets control back rather than when the door
+        /// was still shut.
+        /// </summary>
+        public bool HoldDefenseClock { get; set; }
+
         void Update()
         {
             if (phase == MissionPhase.Result) return;
+            if (phase == MissionPhase.Defense && HoldDefenseClock) return;
 
             phaseClock += Time.deltaTime;
 
@@ -141,6 +149,15 @@ namespace RooftopContract
             firstShotDone = true;
             FirstShotFired?.Invoke(shooterPosition);
             SetPhase(MissionPhase.Engaged);
+        }
+
+        /// <summary>
+        /// The last rifle round is gone. With nothing left to shoot from the nest, the wait for
+        /// the assault is dead time — so it comes in now rather than when the clock says.
+        /// </summary>
+        public void ReportSniperEmpty()
+        {
+            if (phase == MissionPhase.Engaged) SetPhase(MissionPhase.Defense);
         }
 
         public void ReportSniperImpact(Vector3 shooterPosition)

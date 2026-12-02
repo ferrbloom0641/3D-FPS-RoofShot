@@ -20,6 +20,7 @@ namespace RooftopContract
         public AudioClip enemySmgShot;
         public AudioClip enemyPistolShot;
         public AudioClip[] metalImpacts;
+        public AudioClip doorSlam;
 
         [Header("Ambience")]
         public AudioClip cityAmbience;
@@ -202,6 +203,14 @@ namespace RooftopContract
             var i = Instance;
             if (i == null || i.metalImpacts == null || i.metalImpacts.Length == 0) return;
             i.PlayAtPoint(i.metalImpacts[Random.Range(0, i.metalImpacts.Length)], point, 0.6f, 35f);
+        }
+
+        /// <summary>The stairwell door being kicked open. The hit is at the very start of the clip.</summary>
+        public static void PlayDoorSlam(Vector3 point)
+        {
+            var i = Instance;
+            if (i == null) return;
+            i.PlayAtPoint(i.doorSlam, point, 1f, 60f);
         }
 
         void PlayAtPoint(AudioClip clip, Vector3 point, float volume, float maxDistance)

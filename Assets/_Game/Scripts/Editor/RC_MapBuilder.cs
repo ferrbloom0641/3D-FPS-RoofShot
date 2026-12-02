@@ -79,6 +79,13 @@ namespace RooftopContract.EditorTools
             public List<Transform> assaultSpawns = new List<Transform>();
             public List<CoverPoint> assaultCover = new List<CoverPoint>();
             public Light assaultDoorLight;
+            /// <summary>Hinge of the stairwell door leaf. The breach kicks it open.</summary>
+            public Transform assaultDoorHinge;
+            /// <summary>The light inside the stairhead. Off until the door goes in.</summary>
+            public Light stairwellInteriorLight;
+            /// <summary>Breach cutscene: the two camera poses, and the route the column runs up the stairwell set.</summary>
+            public Transform breachStairCamera, breachDoorCamera;
+            public List<Transform> breachStairPath = new List<Transform>();
             public Transform sniperNest, coverAnchor;
 
             /// <summary>Where the VIP is placed. Venues put their target where the venue wants it.</summary>
@@ -144,6 +151,7 @@ namespace RooftopContract.EditorTools
 
             refs.terrace = BuildTargetVenue(root, refs).transform;
             refs.nest = BuildNest(root, refs).transform;
+            BuildBreachSet(root, refs);
 
             return refs;
         }
@@ -975,7 +983,7 @@ namespace RooftopContract.EditorTools
         /// rows of machinery between it and the player, each row further forward and each with
         /// fewer places to stand.
         ///
-        ///   z −18.4   문 (계단실). 모든 돌격대가 여기서 나온다.
+        ///   z −19.35  문 (계단실). 모든 돌격대가 안쪽(z −21.0)에서 나와 이 문을 지난다.
         ///   z −13.7   STAGE 1 — 냉각탑 뱅크. 5자리. 문에서 첫 도약, 플레이어까지 19 m.
         ///   z −7.9    STAGE 2 — 공조기 + 덕트. 4자리. 양옆은 완전 엄폐, 가운데는 허리 높이.
         ///   z −2.6    STAGE 3 — 실외기 한 쌍. 2자리뿐. 플레이어까지 8 m.
@@ -999,8 +1007,18 @@ namespace RooftopContract.EditorTools
             var group = RC_BuildUtil.Empty(root, "PlayerNest", NestCenter);
             var t = group.transform;
 
-            var floor = RC_BuildUtil.Box(t, "Surface", Deck + Vector3.down * 0.25f,
-                new Vector3(NestSizeX, 0.5f, NestSizeZ), RC_Palette.RoofTar);
+            // The deck has one hole in it: the stair pit inside the stairwell house (see
+            // BuildStairwell). It is laid as four slabs around the pit rather than one, so the
+            // NavMesh bake leaves the pit out.
+            float deckX0 = -NestSizeX * 0.5f, deckX1 = NestSizeX * 0.5f;
+            float deckZ0 = NestDeckShift - NestSizeZ * 0.5f, deckZ1 = NestDeckShift + NestSizeZ * 0.5f;
+            GameObject Slab(string name, float x0, float x1, float z0, float z1) =>
+                RC_BuildUtil.Box(t, name, NestCenter + new Vector3((x0 + x1) * 0.5f, -0.25f, (z0 + z1) * 0.5f),
+                    new Vector3(x1 - x0, 0.5f, z1 - z0), RC_Palette.RoofTar);
+            var floor = Slab("Surface", deckX0, deckX1, StairPitZ1, deckZ1);
+            Slab("Surface_BackL", deckX0, StairPitX0, deckZ0, StairPitZ1);
+            Slab("Surface_BackR", StairPitX1, deckX1, deckZ0, StairPitZ1);
+            Slab("Surface_BackPit", StairPitX0, StairPitX1, deckZ0, StairPitZ0);
             refs.nestSurface = floor.transform;
 
             float halfX = NestSizeX * 0.5f;
@@ -1069,20 +1087,61 @@ namespace RooftopContract.EditorTools
         /// completely from the player's eye line — so nobody is ever seen appearing out of
         /// nothing, they are seen coming out from behind the plant.
         /// </summary>
+        // Stairwell house: 7 x 3.8 x 4.5 m centred at z -21.6 (relative to NestCenter), walls
+        // 0.25 thick, door 1.75 x 2.25 in the middle of the front face.
+        const float HouseHalfX = 3.5f, HouseBackZ = -23.85f, HouseFaceZ = -19.35f, HouseHeight = 3.8f;
+        const float HouseWall = 0.25f, DoorHalfWidth = 0.875f, DoorHeight = 2.25f;
+        // The stair pit inside it, at the back left: the top of a flight going down. Inner faces
+        // of the west and back walls are its west and back edges.
+        const float StairPitX0 = -3.25f, StairPitX1 = 0.2f, StairPitZ0 = -23.6f, StairPitZ1 = -22.3f;
+
         static void BuildStairwell(Transform t, MapRefs refs)
         {
+            // A hollow shell now, not a solid block: the breach kicks the door in and the
+            // camera should see into a lit stairhead, not into a black panel. The shell stays in
+            // the nest so the bake treats its walls as walls; everything dressing the inside is
+            // under MAP instead and has no say in the NavMesh.
+            Vector3 c = NestCenter;
+            float midZ = (HouseBackZ + HouseFaceZ) * 0.5f;
+            float depth = HouseFaceZ - HouseBackZ;
+            float innerX = HouseHalfX - HouseWall;
+            var shell = RC_Palette.Concrete;
+
+            RC_BuildUtil.Box(t, "Stairwell_WallW", c + new Vector3(-HouseHalfX + HouseWall * 0.5f, HouseHeight * 0.5f, midZ),
+                new Vector3(HouseWall, HouseHeight, depth), shell);
+            RC_BuildUtil.Box(t, "Stairwell_WallE", c + new Vector3(HouseHalfX - HouseWall * 0.5f, HouseHeight * 0.5f, midZ),
+                new Vector3(HouseWall, HouseHeight, depth), shell);
+            RC_BuildUtil.Box(t, "Stairwell_WallBack", c + new Vector3(0f, HouseHeight * 0.5f, HouseBackZ + HouseWall * 0.5f),
+                new Vector3(innerX * 2f, HouseHeight, HouseWall), shell);
+            RC_BuildUtil.Box(t, "Stairwell_Roof", c + new Vector3(0f, HouseHeight - HouseWall * 0.5f, midZ),
+                new Vector3(HouseHalfX * 2f, HouseWall, depth), shell);
+
+            float frontZ = HouseFaceZ - HouseWall * 0.5f;
+            float sideW = HouseHalfX - DoorHalfWidth;
+            RC_BuildUtil.Box(t, "Stairwell_FrontL", c + new Vector3(-(DoorHalfWidth + sideW * 0.5f), HouseHeight * 0.5f, frontZ),
+                new Vector3(sideW, HouseHeight, HouseWall), shell);
+            RC_BuildUtil.Box(t, "Stairwell_FrontR", c + new Vector3(DoorHalfWidth + sideW * 0.5f, HouseHeight * 0.5f, frontZ),
+                new Vector3(sideW, HouseHeight, HouseWall), shell);
+            RC_BuildUtil.Box(t, "Stairwell_FrontHeader", c + new Vector3(0f, (DoorHeight + HouseHeight) * 0.5f, frontZ),
+                new Vector3(DoorHalfWidth * 2f, HouseHeight - DoorHeight, HouseWall), shell);
+
             Vector3 house = NestCenter + new Vector3(0f, 1.9f, -21.6f);
-            RC_BuildUtil.Box(t, "Stairwell", house, new Vector3(7f, 3.8f, 4.5f), RC_Palette.Concrete);
             RC_BuildUtil.Box(t, "Stairwell_Cap", house + new Vector3(0f, 2.0f, 0f),
                 new Vector3(7.6f, 0.22f, 5.0f), RC_Palette.ConcreteDark, 0f, false);
 
-            // Face of the house is at z = -19.35. The door sits just proud of it so it reads as
-            // an opening rather than a decal, and carries no collider — the doorway is a hole.
-            float face = NestCenter.z - 19.35f;
-            RC_BuildUtil.Box(t, "Door_Frame", new Vector3(NestCenter.x, NestCenter.y + 1.22f, face + 0.06f),
-                new Vector3(2.1f, 2.5f, 0.12f), RC_Palette.Metal, 0f, false);
-            RC_BuildUtil.Box(t, "Door_Opening", new Vector3(NestCenter.x, NestCenter.y + 1.12f, face + 0.14f),
-                new Vector3(1.75f, 2.25f, 0.16f), RC_Palette.DoorDark, 0f, false);
+            // Face of the house is at z = -19.35. The frame sits just proud of it, round the
+            // opening, and carries no collider.
+            float face = NestCenter.z + HouseFaceZ;
+            const float jamb = 0.175f, frameTop = 2.47f;
+            RC_BuildUtil.Box(t, "Door_JambL", new Vector3(c.x - DoorHalfWidth - jamb * 0.5f, c.y + frameTop * 0.5f, face + 0.06f),
+                new Vector3(jamb, frameTop, 0.12f), RC_Palette.Metal, 0f, false);
+            RC_BuildUtil.Box(t, "Door_JambR", new Vector3(c.x + DoorHalfWidth + jamb * 0.5f, c.y + frameTop * 0.5f, face + 0.06f),
+                new Vector3(jamb, frameTop, 0.12f), RC_Palette.Metal, 0f, false);
+            RC_BuildUtil.Box(t, "Door_Header", new Vector3(c.x, c.y + (DoorHeight + frameTop) * 0.5f, face + 0.06f),
+                new Vector3(DoorHalfWidth * 2f + jamb * 2f, frameTop - DoorHeight, 0.12f), RC_Palette.Metal, 0f, false);
+
+            BuildStairwellInterior(refs);
+
             RC_BuildUtil.Box(t, "Door_Lamp", new Vector3(NestCenter.x, NestCenter.y + 2.62f, face + 0.2f),
                 new Vector3(0.5f, 0.22f, 0.32f), RC_Palette.Metal, 0f, false);
 
@@ -1096,9 +1155,131 @@ namespace RooftopContract.EditorTools
             lamp.shadows = LightShadows.None;
             refs.assaultDoorLight = lamp;
 
-            // Just outside the threshold, facing the roof. The director jitters sideways from
-            // here so a stack of three does not come out along one exact line.
-            AddPoint(t, refs.assaultSpawns, "Spawn_Door", NestCenter + new Vector3(0f, 0f, -18.4f));
+            // The leaf the assault kicks open, closed while the player is sniping. Hinged on its
+            // left edge and swung out onto the roof. It lives under MAP rather than the nest so
+            // the NavMesh bake never collects it, and it is never marked static because it moves.
+            var hinge = RC_BuildUtil.Empty(refs.root, "Door_Hinge",
+                new Vector3(NestCenter.x - 0.875f, NestCenter.y, face + 0.17f));
+            RC_BuildUtil.Box(hinge.transform, "Door_Leaf", hinge.transform.position + new Vector3(0.875f, 1.12f, 0f),
+                new Vector3(1.75f, 2.25f, 0.08f),
+                RC_Palette.Get("RC_DoorLeaf", new Color(0.30f, 0.33f, 0.36f), 0.35f, 0.4f), 0f, false);
+            RC_BuildUtil.Box(hinge.transform, "Door_Handle", hinge.transform.position + new Vector3(1.5f, 1.05f, 0.07f),
+                new Vector3(0.14f, 0.04f, 0.05f), RC_Palette.Metal, 0f, false);
+            refs.assaultDoorHinge = hinge.transform;
+
+            // Breach shot: above head height between the cooling towers and the door, so the
+            // column comes out of the doorway and runs at — and under — the camera.
+            Vector3 doorCam = NestCenter + new Vector3(2.0f, 2.9f, -13.4f);
+            Vector3 doorLook = new Vector3(NestCenter.x, NestCenter.y + 1.2f, face);
+            refs.breachDoorCamera = RC_BuildUtil.Empty(refs.root, "BreachCam_Door", doorCam,
+                Quaternion.LookRotation(doorLook - doorCam)).transform;
+
+            // Inside the stairhead, on the landing behind the door, facing out. Attackers used to
+            // appear just outside the threshold; with the door open and the inside visible they
+            // now come out of the building. The director jitters sideways from here so a stack
+            // does not come out along one exact line.
+            AddPoint(t, refs.assaultSpawns, "Spawn_Door", NestCenter + new Vector3(0f, 0f, -21.0f));
+        }
+
+        /// <summary>
+        /// What the open door shows: white walls, a pale floor, a fluorescent light, and the top
+        /// of a flight going down at the back with its rail — the same stairwell the cutscene
+        /// shows the column climbing.
+        ///
+        /// All of it is dressing under MAP: no colliders, outside the nest, so the NavMesh only
+        /// knows the deck and the shell. The light starts switched off — it has no shadows, and
+        /// lit behind a shut door it would glow through the walls onto the roof — and the breach
+        /// switches it on as the door goes in.
+        /// </summary>
+        static void BuildStairwellInterior(MapRefs refs)
+        {
+            var group = RC_BuildUtil.Empty(refs.root, "Stairwell_Interior", NestCenter);
+            var t = group.transform;
+            Vector3 c = NestCenter;
+
+            var wall = RC_Palette.Get("RC_StairWall", new Color(0.86f, 0.86f, 0.84f), 0.25f);
+            var tread = RC_Palette.Get("RC_StairTread", new Color(0.74f, 0.75f, 0.76f), 0.35f);
+            var nosing = RC_Palette.Get("RC_StairNosing", new Color(0.07f, 0.07f, 0.08f), 0.3f);
+            var rail = RC_Palette.Get("RC_StairRail", new Color(0.78f, 0.80f, 0.82f), 0.75f, 0.9f);
+
+            float inX = HouseHalfX - HouseWall;              // 3.25
+            float inBack = HouseBackZ + HouseWall;           // -23.6
+            float inFront = HouseFaceZ - HouseWall;          // -19.6
+            float inTop = HouseHeight - HouseWall;           // 3.55
+            float inDepth = inFront - inBack;
+            float inMid = (inBack + inFront) * 0.5f;
+            const float skin = 0.02f;
+
+            // Paint on the inner faces.
+            RC_BuildUtil.Box(t, "Paint_W", c + new Vector3(-inX + skin * 0.5f, inTop * 0.5f, inMid),
+                new Vector3(skin, inTop, inDepth), wall, 0f, false);
+            RC_BuildUtil.Box(t, "Paint_E", c + new Vector3(inX - skin * 0.5f, inTop * 0.5f, inMid),
+                new Vector3(skin, inTop, inDepth), wall, 0f, false);
+            RC_BuildUtil.Box(t, "Paint_Back", c + new Vector3(0f, inTop * 0.5f, inBack + skin * 0.5f),
+                new Vector3(inX * 2f, inTop, skin), wall, 0f, false);
+            RC_BuildUtil.Box(t, "Paint_Ceiling", c + new Vector3(0f, inTop - skin * 0.5f, inMid),
+                new Vector3(inX * 2f, skin, inDepth), wall, 0f, false);
+            float sideW = inX - DoorHalfWidth;
+            RC_BuildUtil.Box(t, "Paint_FrontL", c + new Vector3(-(DoorHalfWidth + sideW * 0.5f), inTop * 0.5f, inFront - skin * 0.5f),
+                new Vector3(sideW, inTop, skin), wall, 0f, false);
+            RC_BuildUtil.Box(t, "Paint_FrontR", c + new Vector3(DoorHalfWidth + sideW * 0.5f, inTop * 0.5f, inFront - skin * 0.5f),
+                new Vector3(sideW, inTop, skin), wall, 0f, false);
+            RC_BuildUtil.Box(t, "Paint_FrontHeader", c + new Vector3(0f, (DoorHeight + inTop) * 0.5f, inFront - skin * 0.5f),
+                new Vector3(DoorHalfWidth * 2f, inTop - DoorHeight, skin), wall, 0f, false);
+
+            // Floor tiles over the deck, round the pit.
+            RC_BuildUtil.Box(t, "Floor_Landing", c + new Vector3(0f, 0.01f, (StairPitZ1 + inFront) * 0.5f),
+                new Vector3(inX * 2f, skin, inFront - StairPitZ1), tread, 0f, false);
+            RC_BuildUtil.Box(t, "Floor_BesidePit", c + new Vector3((StairPitX1 + inX) * 0.5f, 0.01f, (inBack + StairPitZ1) * 0.5f),
+                new Vector3(inX - StairPitX1, skin, StairPitZ1 - inBack), tread, 0f, false);
+
+            // The pit: lined so nothing of the building below shows, a flight going down it
+            // westward, and a dark floor where it turns out of sight.
+            const float pitDepth = 2.4f;
+            float pitW = StairPitX1 - StairPitX0, pitD = StairPitZ1 - StairPitZ0;
+            float pitMidX = (StairPitX0 + StairPitX1) * 0.5f, pitMidZ = (StairPitZ0 + StairPitZ1) * 0.5f;
+            // Each lining sits just inside the pit so its face never shares a plane with the
+            // end face of the deck slab beside it.
+            RC_BuildUtil.Box(t, "Pit_LineN", c + new Vector3(pitMidX, -pitDepth * 0.5f, StairPitZ1 - skin * 0.5f),
+                new Vector3(pitW, pitDepth, skin), wall, 0f, false);
+            RC_BuildUtil.Box(t, "Pit_LineS", c + new Vector3(pitMidX, -pitDepth * 0.5f, StairPitZ0 + skin * 0.5f),
+                new Vector3(pitW, pitDepth, skin), wall, 0f, false);
+            RC_BuildUtil.Box(t, "Pit_LineW", c + new Vector3(StairPitX0 + skin * 0.5f, -pitDepth * 0.5f, pitMidZ),
+                new Vector3(skin, pitDepth, pitD), wall, 0f, false);
+            RC_BuildUtil.Box(t, "Pit_LineE", c + new Vector3(StairPitX1 - skin * 0.5f, -pitDepth * 0.5f, pitMidZ),
+                new Vector3(skin, pitDepth, pitD), wall, 0f, false);
+            RC_BuildUtil.Box(t, "Pit_Bottom", c + new Vector3(pitMidX, -pitDepth, pitMidZ),
+                new Vector3(pitW, skin, pitD), RC_Palette.DoorDark, 0f, false);
+
+            const int steps = 11;
+            const float stepRise = 0.17f;
+            float stepRun = pitW / steps;
+            for (int k = 0; k < steps; k++)
+            {
+                float top = -(k + 1) * stepRise;
+                float blockH = stepRise + 0.3f;
+                float x = StairPitX1 - (k + 0.5f) * stepRun;
+                RC_BuildUtil.Box(t, $"PitStep_{k}", c + new Vector3(x, top - blockH * 0.5f, pitMidZ),
+                    new Vector3(stepRun, blockH, pitD), tread, 0f, false);
+                RC_BuildUtil.Box(t, $"PitNose_{k}", c + new Vector3(StairPitX1 - k * stepRun - 0.03f, top + 0.006f, pitMidZ),
+                    new Vector3(0.06f, 0.012f, pitD), nosing, 0f, false);
+            }
+
+            // Guard rail along the landing edge of the pit, open at the top of the flight.
+            StairRail(t, rail, c + new Vector3(StairPitX0, 0f, StairPitZ1), c + new Vector3(StairPitX1 - 0.9f, 0f, StairPitZ1));
+
+            // Fluorescent fitting and its light.
+            RC_BuildUtil.Box(t, "Ceiling_Lamp", c + new Vector3(-0.6f, inTop - 0.05f, inMid),
+                new Vector3(1.2f, 0.06f, 0.2f), RC_Palette.Get("RC_LampGlow", new Color(1f, 1f, 0.97f), 0.1f), 0f, false);
+            var lightGo = RC_BuildUtil.Empty(t, "Interior_Light", c + new Vector3(-0.6f, inTop - 0.35f, inMid));
+            var light = lightGo.AddComponent<Light>();
+            light.type = LightType.Point;
+            light.color = new Color(0.94f, 0.97f, 1f);
+            light.range = 6f;
+            light.intensity = 2.6f;
+            light.shadows = LightShadows.None;
+            light.enabled = false;
+            refs.stairwellInteriorLight = light;
         }
 
         // ------------------------------------------------------------------ approach stages
@@ -1243,6 +1424,176 @@ namespace RooftopContract.EditorTools
         }
 
         // ------------------------------------------------------------------ (nest end)
+
+        // ------------------------------------------------------------------ breach cutscene set
+
+        // The well is wide on purpose: the shot looks straight down it, and the flights below
+        // are only visible through it.
+        const float StairFlightWidth = 1.3f, StairWell = 2.2f, StairRun = 2.8f, StairLanding = 1.4f;
+        const float StairFloorHeight = 3f;
+        const int StairFloors = 4, StairTreads = 9;
+
+        /// <summary>
+        /// The stairwell the assault runs up in the breach cutscene: a switchback stair with an
+        /// open well, white walls, dark nosings and steel rails, seen from the top landing.
+        ///
+        /// It is a set, not part of the level. It sits sealed off far below the city where no
+        /// gameplay camera can see it, nothing here has a collider, and it is outside both
+        /// rooftop hierarchies so neither NavMesh bake collects it. The column that runs up it
+        /// is cast at runtime from the assault templates; this only builds the stage, the
+        /// camera pose and the route.
+        /// </summary>
+        static void BuildBreachSet(Transform root, MapRefs refs)
+        {
+            Vector3 o = new Vector3(NestCenter.x + 60f, -120f, NestCenter.z);
+            var set = RC_BuildUtil.Empty(root, "BreachSet_Stairwell", o);
+            var t = set.transform;
+
+            var wall = RC_Palette.Get("RC_StairWall", new Color(0.86f, 0.86f, 0.84f), 0.25f);
+            var tread = RC_Palette.Get("RC_StairTread", new Color(0.74f, 0.75f, 0.76f), 0.35f);
+            var nosing = RC_Palette.Get("RC_StairNosing", new Color(0.07f, 0.07f, 0.08f), 0.3f);
+            var rail = RC_Palette.Get("RC_StairRail", new Color(0.78f, 0.80f, 0.82f), 0.75f, 0.9f);
+
+            float w = StairFlightWidth, g = StairWell, run = StairRun, d = StairLanding, h = StairFloorHeight;
+            float sizeX = 2f * w + g, sizeZ = 2f * d + run;
+            float rise = h * 0.5f;
+            float treadDepth = run / StairTreads;
+            float riser = rise / (StairTreads + 1);
+            float topY = StairFloors * h;
+            float wallHeight = topY + 3.4f;
+            float slope = Mathf.Atan2(rise, run) * Mathf.Rad2Deg;
+            float slopeLength = Mathf.Sqrt(run * run + rise * rise);
+            float xA = w * 0.5f, xB = w + g + w * 0.5f;
+
+            Vector3 P(float x, float y, float z) => o + new Vector3(x, y, z);
+
+            // Shell.
+            RC_BuildUtil.Box(t, "Floor", P(sizeX * 0.5f, -0.1f, sizeZ * 0.5f),
+                new Vector3(sizeX + 0.4f, 0.2f, sizeZ + 0.4f), tread, 0f, false);
+            RC_BuildUtil.Box(t, "Ceiling", P(sizeX * 0.5f, wallHeight + 0.1f, sizeZ * 0.5f),
+                new Vector3(sizeX + 0.4f, 0.2f, sizeZ + 0.4f), wall, 0f, false);
+            RC_BuildUtil.Box(t, "Wall_W", P(-0.1f, wallHeight * 0.5f, sizeZ * 0.5f),
+                new Vector3(0.2f, wallHeight, sizeZ + 0.4f), wall, 0f, false);
+            RC_BuildUtil.Box(t, "Wall_E", P(sizeX + 0.1f, wallHeight * 0.5f, sizeZ * 0.5f),
+                new Vector3(0.2f, wallHeight, sizeZ + 0.4f), wall, 0f, false);
+            RC_BuildUtil.Box(t, "Wall_S", P(sizeX * 0.5f, wallHeight * 0.5f, -0.1f),
+                new Vector3(sizeX + 0.4f, wallHeight, 0.2f), wall, 0f, false);
+            RC_BuildUtil.Box(t, "Wall_N", P(sizeX * 0.5f, wallHeight * 0.5f, sizeZ + 0.1f),
+                new Vector3(sizeX + 0.4f, wallHeight, 0.2f), wall, 0f, false);
+
+            // Floor landings (the turn at the low end) for every storey above the ground.
+            for (int f = 1; f <= StairFloors; f++)
+            {
+                float y = f * h;
+                RC_BuildUtil.Box(t, $"Landing_{f}", P(sizeX * 0.5f, y - 0.1f, d * 0.5f),
+                    new Vector3(sizeX, 0.2f, d), tread, 0f, false);
+                RC_BuildUtil.Box(t, $"Landing_{f}_Nosing", P(sizeX * 0.5f, y + 0.006f, d - 0.03f),
+                    new Vector3(g, 0.012f, 0.06f), nosing, 0f, false);
+                StairRail(t, rail, P(w, y, d), P(w + g, y, d));
+            }
+
+            for (int f = 0; f < StairFloors; f++)
+            {
+                float y0 = f * h;
+                float yMid = y0 + rise;
+
+                // Half landing at the far end.
+                RC_BuildUtil.Box(t, $"HalfLanding_{f}", P(sizeX * 0.5f, yMid - 0.1f, d + run + d * 0.5f),
+                    new Vector3(sizeX, 0.2f, d), tread, 0f, false);
+                StairRail(t, rail, P(w, yMid, d + run), P(w + g, yMid, d + run));
+
+                // Flight A climbs +Z on the west side, flight B climbs back -Z on the east side.
+                for (int k = 0; k < StairTreads; k++)
+                {
+                    float top = (k + 1) * riser;
+                    // Each block runs a little below its own riser so the flight reads solid.
+                    float blockH = riser + 0.25f;
+
+                    float zA = d + (k + 0.5f) * treadDepth;
+                    RC_BuildUtil.Box(t, $"StepA_{f}_{k}", P(xA, y0 + top - blockH * 0.5f, zA),
+                        new Vector3(w, blockH, treadDepth), tread, 0f, false);
+                    RC_BuildUtil.Box(t, $"NoseA_{f}_{k}", P(xA, y0 + top + 0.006f, d + k * treadDepth + 0.03f),
+                        new Vector3(w, 0.012f, 0.06f), nosing, 0f, false);
+
+                    float zB = d + run - (k + 0.5f) * treadDepth;
+                    RC_BuildUtil.Box(t, $"StepB_{f}_{k}", P(xB, yMid + top - blockH * 0.5f, zB),
+                        new Vector3(w, blockH, treadDepth), tread, 0f, false);
+                    RC_BuildUtil.Box(t, $"NoseB_{f}_{k}", P(xB, yMid + top + 0.006f, d + run - k * treadDepth - 0.03f),
+                        new Vector3(w, 0.012f, 0.06f), nosing, 0f, false);
+                }
+
+                // Soffits under each flight.
+                var soffitA = RC_BuildUtil.Box(t, $"SoffitA_{f}", P(xA, y0 + rise * 0.5f - 0.22f, d + run * 0.5f),
+                    new Vector3(w, 0.16f, slopeLength), wall, 0f, false);
+                soffitA.transform.rotation = Quaternion.Euler(-slope, 0f, 0f);
+                var soffitB = RC_BuildUtil.Box(t, $"SoffitB_{f}", P(xB, yMid + rise * 0.5f - 0.22f, d + run * 0.5f),
+                    new Vector3(w, 0.16f, slopeLength), wall, 0f, false);
+                soffitB.transform.rotation = Quaternion.Euler(slope, 0f, 0f);
+
+                // Rails along the well edge of both flights.
+                StairRail(t, rail, P(w, y0, d), P(w, yMid, d + run));
+                StairRail(t, rail, P(w + g, yMid, d + run), P(w + g, y0 + h, d));
+            }
+
+            // Lighting: the set is sealed, so it brings its own.
+            foreach (float ly in new[] { 2.4f, 7.0f, 11.6f })
+            {
+                var lightGo = RC_BuildUtil.Empty(t, "StairLight", P(sizeX * 0.5f, ly, sizeZ * 0.5f));
+                var light = lightGo.AddComponent<Light>();
+                light.type = LightType.Point;
+                light.color = new Color(0.95f, 0.97f, 1f);
+                light.range = 7.5f;
+                light.intensity = 3f;
+                light.shadows = LightShadows.None;
+            }
+
+            // The column's route: up the middle of each flight, round each landing.
+            for (int f = 0; f < StairFloors; f++)
+            {
+                float y0 = f * h, yMid = y0 + rise;
+                AddPoint(t, refs.breachStairPath, $"Run_{f}_0", P(xA, y0, d * 0.5f));
+                AddPoint(t, refs.breachStairPath, $"Run_{f}_1", P(xA, y0, d));
+                AddPoint(t, refs.breachStairPath, $"Run_{f}_2", P(xA, yMid, d + run));
+                if (f == StairFloors - 1) break;   // the shot ends with the lead man topping this flight
+                AddPoint(t, refs.breachStairPath, $"Run_{f}_3", P(xA, yMid, d + run + d * 0.5f));
+                AddPoint(t, refs.breachStairPath, $"Run_{f}_4", P(xB, yMid, d + run + d * 0.5f));
+                AddPoint(t, refs.breachStairPath, $"Run_{f}_5", P(xB, yMid, d + run));
+                AddPoint(t, refs.breachStairPath, $"Run_{f}_6", P(xB, y0 + h, d));
+                AddPoint(t, refs.breachStairPath, $"Run_{f}_7", P(xB, y0 + h, d * 0.5f));
+            }
+
+            // Hung out over the well just past the top landing, looking down and along it. The
+            // top landing used to sit right under the camera and fill the frame; from here the
+            // bottom of the frame is the open well and the middle is the last flight the column
+            // climbs, with the flights below it stacked down the well.
+            Vector3 cam = P(w + g * 0.5f, topY + 2.0f, d + 0.3f);
+            refs.breachStairCamera = RC_BuildUtil.Empty(t, "BreachCam_Stairs", cam,
+                Quaternion.Euler(55f, -20f, 0f)).transform;
+        }
+
+        /// <summary>A handrail between two points on the walking surface: posts, a top rail and a mid rail.</summary>
+        static void StairRail(Transform t, Material mat, Vector3 from, Vector3 to)
+        {
+            const float railHeight = 0.95f;
+            Vector3 span = to - from;
+            float length = span.magnitude;
+            if (length < 0.01f) return;
+            var rot = Quaternion.LookRotation(span.normalized);
+
+            foreach (float hgt in new[] { railHeight, railHeight * 0.5f })
+            {
+                var bar = RC_BuildUtil.Box(t, "Rail", Vector3.Lerp(from, to, 0.5f) + Vector3.up * hgt,
+                    new Vector3(0.045f, 0.045f, length), mat, 0f, false);
+                bar.transform.rotation = rot;
+            }
+
+            int posts = Mathf.Max(2, Mathf.CeilToInt(length / 1.1f) + 1);
+            for (int i = 0; i < posts; i++)
+            {
+                Vector3 p = Vector3.Lerp(from, to, i / (float)(posts - 1));
+                RC_BuildUtil.Cylinder(t, "RailPost", p + Vector3.up * (railHeight * 0.5f), 0.02f, railHeight, mat, false);
+            }
+        }
 
         // ------------------------------------------------------------------ helpers
 

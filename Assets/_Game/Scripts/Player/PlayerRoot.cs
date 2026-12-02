@@ -34,8 +34,22 @@ namespace RooftopContract
         public Damageable health;
 
         public bool IsPeeking { get; private set; }
-        /// <summary>Where guards should aim. Follows the camera so cover geometry actually matters.</summary>
-        public Vector3 AimPoint => playerCamera != null ? playerCamera.transform.position : transform.position + Vector3.up * 1.5f;
+        /// <summary>
+        /// Where guards should aim. Follows the camera so cover geometry actually matters —
+        /// except while a cutscene has the camera, when it is the spot the player will be
+        /// handed back at, so nobody turns to face a camera standing in the stairwell.
+        /// </summary>
+        public Vector3 AimPoint => InCinematic || playerCamera == null
+            ? (coverAnchor != null ? DefenseStartPosition : transform.position + Vector3.up * 1.5f)
+            : playerCamera.transform.position;
+
+        /// <summary>A cutscene owns the camera; nothing here reads input or moves it.</summary>
+        public bool InCinematic { get; private set; }
+
+        /// <summary>Where the camera sits on the first frame of the defense phase.</summary>
+        public Vector3 DefenseStartPosition => coverAnchor.position + Vector3.up * peekHeight;
+        public Quaternion DefenseStartRotation => Quaternion.Euler(0f, coverAnchor.eulerAngles.y, 0f);
+        public const float DefenseFov = 68f;
 
         float lateralOffset;
         float yaw, pitch;
@@ -71,8 +85,20 @@ namespace RooftopContract
 
         void OnPhaseChanged(MissionPhase phase)
         {
-            if (phase == MissionPhase.Defense) EnterDefenseMode();
+            // With a breach cutscene in the scene, it takes the camera and hands it back
+            // through EnterDefenseMode when it is done.
+            if (phase == MissionPhase.Defense) { if (BreachCinematic.Instance == null) EnterDefenseMode(); }
             else if (phase == MissionPhase.Result) ReleaseCursor();
+        }
+
+        /// <summary>Hands the camera to a cutscene: rifle input off, nothing in the player's hands on screen.</summary>
+        public void BeginCinematic()
+        {
+            InCinematic = true;
+            if (sniper != null) sniper.enabled = false;
+            if (pistol != null) pistol.enabled = false;
+            if (sniperModel != null) sniperModel.SetActive(false);
+            if (pistolModel != null) pistolModel.SetActive(false);
         }
 
         void EnterSniperMode()
@@ -89,8 +115,9 @@ namespace RooftopContract
             }
         }
 
-        void EnterDefenseMode()
+        public void EnterDefenseMode()
         {
+            InCinematic = false;
             defenseActive = true;
             IsPeeking = true;
             postureBlend = 1f;
@@ -107,7 +134,13 @@ namespace RooftopContract
                 yaw = coverAnchor.eulerAngles.y;
                 pitch = 0f;
             }
-            if (playerCamera != null) playerCamera.fieldOfView = 68f;
+            if (playerCamera != null)
+            {
+                playerCamera.fieldOfView = DefenseFov;
+                // Bring the sidearm up into view rather than having it appear in hand.
+                var holder = playerCamera.GetComponentInChildren<WeaponViewModel>(true);
+                if (holder != null) holder.Raise(0.4f);
+            }
         }
 
         void Update()

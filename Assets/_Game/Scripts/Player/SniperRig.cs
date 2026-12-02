@@ -190,6 +190,7 @@ namespace RooftopContract
 
             Fired?.Invoke();
             MissionDirector.Instance?.ReportSniperShot(transform.position);
+            if (AmmoLeft <= 0) MissionDirector.Instance?.ReportSniperEmpty();
         }
 
         void IntegrateRecoil()
